@@ -40,7 +40,18 @@ namespace WTF {
 static size_t s_pageSize;
 static size_t s_pageMask;
 
-#if OS(UNIX)
+#if defined(__ZEPHYR__)
+
+/* Zephyr / Cortex-M7 has no MMU and picolibc provides no sysconf().
+ * Hard-code a 4 KB pseudo page; this code is dead at runtime because
+ * the V4 JIT (the only consumer of WTF::pageSize) is disabled via
+ * FEATURE_qml_jit=OFF in build-qt-zephyr-rt1170.sh. */
+inline size_t systemPageSize()
+{
+    return 4096;
+}
+
+#elif OS(UNIX)
 
 inline size_t systemPageSize()
 {

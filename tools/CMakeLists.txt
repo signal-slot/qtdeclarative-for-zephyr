@@ -28,7 +28,8 @@ if(QT_FEATURE_xmlstreamwriter)
     # special case end
 endif()
 
-if(NOT (ANDROID OR WASM OR IOS OR VISIONOS OR rtems))
+if(NOT (ANDROID OR WASM OR IOS OR VISIONOS OR rtems
+        OR CMAKE_SYSTEM_NAME STREQUAL "Zephyr"))
     add_subdirectory(qml)
     if(QT_FEATURE_qml_profiler)
         add_subdirectory(qmlprofiler)
