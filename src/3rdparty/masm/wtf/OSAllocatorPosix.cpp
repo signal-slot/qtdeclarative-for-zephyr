@@ -32,10 +32,26 @@
 
 #include "PageAllocation.h"
 #include <errno.h>
-#include <sys/mman.h>
+#if !OS(ZEPHYR)
+#  include <sys/mman.h>
+#endif
 #include <string.h>
 #include <wtf/Assertions.h>
 #include <wtf/UnusedParam.h>
+
+#if OS(ZEPHYR)
+/* Zephyr / Cortex-M class targets have no MMU.  Zephyr's POSIX mmap()
+ * exists but unconditionally returns MAP_FAILED on no-MMU builds, so
+ * routing the V4 GC's page allocator through it never works.  Implement
+ * the OSAllocator surface with posix_memalign() + memset(0): newlib
+ * provides posix_memalign on bare-metal arm-zephyr-eabi, allocations
+ * come straight out of the Zephyr heap (CONFIG_HEAP_MEM_POOL_SIZE),
+ * and we zero-fill to match the MAP_ANON contract V4 expects (its
+ * MemoryManager / InternalClass / GC bitmaps all assume freshly
+ * reserved memory is zero).  W^X protection is moot without an MMU. */
+#  include <stdlib.h>
+#  include <string.h>
+#endif
 
 #if OS(LINUX)
 #include <sys/syscall.h>
@@ -97,7 +113,12 @@ static int memfdForUsage(size_t bytes, OSAllocator::Usage usage)
 
 void* OSAllocator::reserveUncommitted(size_t bytes, Usage usage, bool writable, bool executable)
 {
-#if OS(QNX)
+#if OS(ZEPHYR)
+    /* No MMU -> no real "reserve, commit later" distinction.  Hand back
+     * memory immediately; commit() then becomes a no-op. */
+    return reserveAndCommit(bytes, usage, writable, executable);
+#else
+#  if OS(QNX)
     UNUSED_PARAM(usage);
     UNUSED_PARAM(writable);
     UNUSED_PARAM(executable);
@@ -105,7 +126,7 @@ void* OSAllocator::reserveUncommitted(size_t bytes, Usage usage, bool writable, 
     void* result = mmap(0, bytes, PROT_NONE, MAP_LAZY | MAP_PRIVATE | MAP_ANON, -1, 0);
     if (result == MAP_FAILED)
         CRASH();
-#elif OS(LINUX)
+#  elif OS(LINUX)
     UNUSED_PARAM(writable);
     UNUSED_PARAM(executable);
     int fd = memfdForUsage(bytes, usage);
@@ -117,20 +138,33 @@ void* OSAllocator::reserveUncommitted(size_t bytes, Usage usage, bool writable, 
 
     if (fd != -1)
         close(fd);
-#else
+#  else
     void* result = reserveAndCommit(bytes, usage, writable, executable);
-#if HAVE(MADV_FREE_REUSE)
+#    if HAVE(MADV_FREE_REUSE)
     // To support the "reserve then commit" model, we have to initially decommit.
     while (madvise(result, bytes, MADV_FREE_REUSABLE) == -1 && errno == EAGAIN) { }
-#endif
+#    endif
 
-#endif // OS(QNX)
+#  endif // OS(QNX)
 
     return result;
+#endif // OS(ZEPHYR)
 }
 
 void* OSAllocator::reserveAndCommit(size_t bytes, Usage usage, bool writable, bool executable, bool includesGuardPages)
 {
+#if OS(ZEPHYR)
+    UNUSED_PARAM(usage);
+    UNUSED_PARAM(writable);
+    UNUSED_PARAM(executable);
+    UNUSED_PARAM(includesGuardPages);
+    void* p = nullptr;
+    if (posix_memalign(&p, 4096, bytes) != 0 || !p)
+        CRASH();
+    /* Zero-fill: V4 relies on mmap MAP_ANON delivering zero pages. */
+    memset(p, 0, bytes);
+    return p;
+#else
     // All POSIX reservations start out logically committed.
     int protection = PROT_READ;
     if (writable)
@@ -205,11 +239,18 @@ void* OSAllocator::reserveAndCommit(size_t bytes, Usage usage, bool writable, bo
 #endif
 
     return result;
+#endif // OS(ZEPHYR) else
 }
 
 void OSAllocator::commit(void* address, size_t bytes, bool writable, bool executable)
 {
-#if OS(QNX)
+#if OS(ZEPHYR)
+    /* reserveUncommitted already committed; commit() is a no-op. */
+    UNUSED_PARAM(address);
+    UNUSED_PARAM(bytes);
+    UNUSED_PARAM(writable);
+    UNUSED_PARAM(executable);
+#elif OS(QNX)
     int protection = PROT_READ;
     if (writable)
         protection |= PROT_WRITE;
@@ -246,7 +287,12 @@ void OSAllocator::commit(void* address, size_t bytes, bool writable, bool execut
 
 void OSAllocator::decommit(void* address, size_t bytes)
 {
-#if OS(QNX)
+#if OS(ZEPHYR)
+    /* No physical-memory reclamation without an MMU; keep the heap
+     * allocation alive until releaseDecommitted() frees it. */
+    UNUSED_PARAM(address);
+    UNUSED_PARAM(bytes);
+#elif OS(QNX)
     // Use PROT_NONE and MAP_LAZY to decommit the pages.
     mmap(address, bytes, PROT_NONE, MAP_FIXED | MAP_LAZY | MAP_PRIVATE | MAP_ANON, -1, 0);
 #elif OS(LINUX)
@@ -272,9 +318,14 @@ void OSAllocator::decommit(void* address, size_t bytes)
 
 void OSAllocator::releaseDecommitted(void* address, size_t bytes)
 {
+#if OS(ZEPHYR)
+    UNUSED_PARAM(bytes);
+    free(address);
+#else
     int result = munmap(address, bytes);
     if (result == -1)
         CRASH();
+#endif
 }
 
 #if OS(MAC_OS_X) && CPU(X86_64)
