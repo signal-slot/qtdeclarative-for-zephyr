@@ -666,7 +666,7 @@ if(QT_FEATURE_qml_debug)
     target_compile_definitions(Qml INTERFACE "${qt_qml_debug_definition}")
 endif()
 
-qt_internal_extend_target(Qml CONDITION UNIX
+qt_internal_extend_target(Qml CONDITION UNIX OR CMAKE_SYSTEM_NAME STREQUAL "Zephyr"
     SOURCES
         jsruntime/qv4compilationunitmapper_unix.cpp
         jsruntime/qv4functiontable_unix.cpp
@@ -755,7 +755,7 @@ qt_internal_extend_target(Qml CONDITION INTEGRITY
         ../3rdparty/masm/wtf/OSAllocatorIntegrity.cpp
 )
 
-qt_internal_extend_target(Qml CONDITION UNIX AND NOT INTEGRITY
+qt_internal_extend_target(Qml CONDITION (UNIX OR CMAKE_SYSTEM_NAME STREQUAL "Zephyr") AND NOT INTEGRITY
     SOURCES
         ../3rdparty/masm/wtf/OSAllocatorPosix.cpp
 )

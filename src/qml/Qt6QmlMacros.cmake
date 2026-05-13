@@ -519,13 +519,32 @@ function(qt6_add_qml_module target)
             set(arg_NO_PLUGIN TRUE)
             set(lib_type "")
             set(is_executable TRUE)
+        elseif(backing_target_type STREQUAL "STATIC_LIBRARY"
+                AND arg_NO_RESOURCE_TARGET_PATH
+                AND DEFINED ZEPHYR_BASE)
+            # Zephyr-only relaxation.  In the general case static
+            # libraries CAN be linked into multiple final binaries
+            # (or twice into the same binary via different paths),
+            # which is why qrc-path-shared-by-name has been
+            # restricted to executable backing targets historically.
+            # The Zephyr build system however guarantees the static
+            # library produced here is linked exactly once into a
+            # single `app` target (the zephyr.elf firmware), so the
+            # qrc-collision risk does not apply.  Detected via
+            # ZEPHYR_BASE being defined when find_package(Zephyr)
+            # has set up the application.
+            set(lib_type STATIC)
+            # Skip auto-creating a plugin target (mirrors the
+            # executable-backing path above).  The QML types stay
+            # registered through the backing static lib itself.
+            set(arg_NO_PLUGIN TRUE)
+        elseif(backing_target_type STREQUAL "STATIC_LIBRARY")
+            set(lib_type STATIC)
         elseif(arg_NO_RESOURCE_TARGET_PATH)
             message(FATAL_ERROR
                 "NO_RESOURCE_TARGET_PATH cannot be used for a backing target "
                 "that is not an executable"
             )
-        elseif(backing_target_type STREQUAL "STATIC_LIBRARY")
-            set(lib_type STATIC)
         elseif(backing_target_type MATCHES "(SHARED|MODULE)_LIBRARY")
             set(lib_type SHARED)
         else()
