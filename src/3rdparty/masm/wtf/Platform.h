@@ -403,6 +403,11 @@
 #define WTF_OS_INTEGRITY 1
 #endif
 
+/* OS(ZEPHYR) - Zephyr RTOS */
+#ifdef __ZEPHYR__
+#define WTF_OS_ZEPHYR 1
+#endif
+
 /* OS(LINUX) - Linux */
 #ifdef __linux__
 #define WTF_OS_LINUX 1
@@ -470,7 +475,8 @@
     || OS(VXWORKS)          \
     || defined(unix)        \
     || defined(__unix)      \
-    || defined(__unix__)
+    || defined(__unix__)    \
+    || defined(__ZEPHYR__)
 #define WTF_OS_UNIX 1
 #endif
 
