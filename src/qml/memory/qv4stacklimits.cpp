@@ -223,6 +223,38 @@ StackProperties stackProperties()
                                  taskDescription.td_stackSize / 8);
 }
 
+#elif defined(Q_OS_ZEPHYR)
+
+/* Cortex-M7 cross-build: we cannot ask Zephyr where the running
+ * thread's stack lives from inside qtdeclarative because
+ * k_thread_stack_info() lives behind <zephyr/kernel.h>, which Stage 1
+ * cannot include.  We bypass that entirely by reporting a maximal
+ * address-space range -- base = 0xFFFFFFFF (top of 32-bit address
+ * space) and softLimit / hardLimit = 0 -- so ExecutionEngine::inStack(),
+ * which on stack-grows-down architectures evaluates
+ * `current > softLimit && current <= base`, returns true for every
+ * plausible SP.  Effect: V4 never trips its C-stack-overflow guard,
+ * regardless of whether the live thread's stack happens to sit in
+ * DTCM (0x20000000+), OCRAM (0x20200000+), or SDRAM (0x80000000+).
+ *
+ * Real C-stack overflows are caught by Zephyr's hardware MPU stack
+ * guard region, which is the right layer for the check anyway.
+ *
+ * Note: we construct StackProperties directly rather than going
+ * through createStackProperties(base, size) because `size` there is
+ * qsizetype (signed, 32-bit on Cortex-M).  qsizetype::max() = 0x7FFFFFFF,
+ * which when subtracted from base = 0xFFFFFFFF yields hardLimit =
+ * 0x80000000 -- correct only if the stack happens to live above
+ * 2 GB, and wrong for DTCM/OCRAM-resident stacks. */
+StackProperties stackProperties()
+{
+    StackProperties props;
+    props.base      = reinterpret_cast<const void *>(~uintptr_t(0));
+    props.softLimit = nullptr;
+    props.hardLimit = nullptr;
+    return props;
+}
+
 #else
 
 StackProperties stackPropertiesGeneric(qsizetype stackSize = 0)
