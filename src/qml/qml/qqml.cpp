@@ -1331,6 +1331,62 @@ static bool inherits(const QQmlPropertyCache *descendent, const QQmlPropertyCach
 
 enum class PropertyResult { OK, NeedsInit, Deleted };
 
+// The compiler stores a C++ enum in a number. If the .qmltypes file names no type for the enum,
+// the compiler assumes int (see QQmlJSScope::resolveEnums()). The enum's real size can differ:
+// a value beyond 32 bits makes it 8 bytes, and with -fshort-enums a small enum has 1 byte.
+// Reading such an enum straight into the number would write the wrong number of bytes.
+static bool needsEnumConversion(QMetaType source, QMetaType target)
+{
+    if (!target.isValid() || source == target || !(source.flags() & QMetaType::IsEnumeration))
+        return false;
+
+    if (source.sizeOf() != target.sizeOf())
+        return true;
+
+    // With the same size, the bits can be copied into an integer or another enum.
+    if (target.flags() & QMetaType::IsEnumeration)
+        return false;
+
+    switch (target.id()) {
+    case QMetaType::Char:
+    case QMetaType::SChar:
+    case QMetaType::UChar:
+    case QMetaType::Short:
+    case QMetaType::UShort:
+    case QMetaType::Int:
+    case QMetaType::UInt:
+    case QMetaType::Long:
+    case QMetaType::ULong:
+    case QMetaType::LongLong:
+    case QMetaType::ULongLong:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// Calls read() with target, or, if the enum type source does not fit targetType, with a
+// buffer of type source and converts the result to targetType. The conversion keeps the sign.
+template<typename Result, typename Read>
+static Result readEnumAs(QMetaType source, void *target, QMetaType targetType, Read &&read)
+{
+    if (!needsEnumConversion(source, targetType))
+        return read(target);
+
+    // An enum has at most 8 bytes.
+    Q_ASSERT(source.sizeOf() <= qsizetype(sizeof(quint64)));
+    quint64 buffer;
+    const Result result = read(&buffer);
+    bool ok;
+    if constexpr (std::is_same_v<Result, bool>)
+        ok = result;
+    else
+        ok = (result == PropertyResult::OK);
+    if (ok)
+        QMetaType::convert(source, &buffer, targetType, target);
+    return result;
+}
+
 struct ObjectPropertyQmlData
 {
     QQmlData *qmlData;
@@ -1439,6 +1495,34 @@ static PropertyResult writeBackFallbackProperty(QV4::Lookup *lookup, QObject *ob
             object, QMetaObject::WriteProperty, lookup->qobjectFallbackLookup.coreIndex, a);
 
     return PropertyResult::OK;
+}
+
+static QMetaType fallbackPropertyType(const QV4::Lookup *lookup)
+{
+    return QMetaType(reinterpret_cast<const QtPrivate::QMetaTypeInterface *>(
+            lookup->qobjectFallbackLookup.metaType - 1));
+}
+
+static PropertyResult loadObjectPropertyAs(
+        QV4::Lookup *lookup, QObject *object, void *target, QMetaType targetType,
+        const AOTCompiledContext *aotContext)
+{
+    if (!targetType.isValid())
+        return loadObjectProperty(lookup, object, target, aotContext);
+    return readEnumAs<PropertyResult>(
+            lookup->qobjectLookup.propertyData->propType(), target, targetType,
+            [&](void *t) { return loadObjectProperty(lookup, object, t, aotContext); });
+}
+
+static PropertyResult loadFallbackPropertyAs(
+        QV4::Lookup *lookup, QObject *object, void *target, QMetaType targetType,
+        const AOTCompiledContext *aotContext)
+{
+    if (!targetType.isValid())
+        return loadFallbackProperty(lookup, object, target, aotContext);
+    return readEnumAs<PropertyResult>(
+            fallbackPropertyType(lookup), target, targetType,
+            [&](void *t) { return loadFallbackProperty(lookup, object, t, aotContext); });
 }
 
 PropertyResult loadObjectAsVariant(
@@ -2582,6 +2666,12 @@ void AOTCompiledContext::initLoadGlobalLookup(uint index, QMetaType type) const
 
 bool AOTCompiledContext::loadScopeObjectPropertyLookup(uint index, void *target) const
 {
+    return loadScopeObjectPropertyLookup(index, target, QMetaType());
+}
+
+bool AOTCompiledContext::loadScopeObjectPropertyLookup(
+        uint index, void *target, QMetaType targetType) const
+{
     QV4::Lookup *lookup = compilationUnit->runtimeLookups + index;
 
     if (!qmlScopeObject) {
@@ -2593,10 +2683,10 @@ bool AOTCompiledContext::loadScopeObjectPropertyLookup(uint index, void *target)
     PropertyResult result = PropertyResult::NeedsInit;
     switch (lookup->call) {
     case QV4::Lookup::Call::ContextGetterScopeObjectProperty:
-        result = loadObjectProperty(lookup, qmlScopeObject, target, this);
+        result = loadObjectPropertyAs(lookup, qmlScopeObject, target, targetType, this);
         break;
     case QV4::Lookup::Call::ContextGetterScopeObjectPropertyFallback:
-        result = loadFallbackProperty(lookup, qmlScopeObject, target, this);
+        result = loadFallbackPropertyAs(lookup, qmlScopeObject, target, targetType, this);
         lookup->call = QV4::Lookup::Call::ContextGetterGeneric;
         break;
     default:
@@ -2826,6 +2916,12 @@ void AOTCompiledContext::initLoadTypeLookup(uint index, uint importNamespace) co
 
 bool AOTCompiledContext::getObjectLookup(uint index, QObject *object, void *target) const
 {
+    return getObjectLookup(index, object, target, QMetaType());
+}
+
+bool AOTCompiledContext::getObjectLookup(
+        uint index, QObject *object, void *target, QMetaType targetType) const
+{
     QV4::Lookup *lookup = compilationUnit->runtimeLookups + index;
     const auto doThrow = [&]() {
         engine->handle()->throwTypeError(
@@ -2842,12 +2938,12 @@ bool AOTCompiledContext::getObjectLookup(uint index, QObject *object, void *targ
     case QV4::Lookup::Call::GetterQObjectProperty:
         result = lookup->asVariant
                 ? loadObjectAsVariant(lookup, object, target, this)
-                : loadObjectProperty(lookup, object, target, this);
+                : loadObjectPropertyAs(lookup, object, target, targetType, this);
         break;
     case QV4::Lookup::Call::GetterQObjectPropertyFallback:
         result = lookup->asVariant
                 ? loadFallbackAsVariant(lookup, object, target, this)
-                : loadFallbackProperty(lookup, object, target, this);
+                : loadFallbackPropertyAs(lookup, object, target, targetType, this);
         lookup->call = QV4::Lookup::Call::GetterGeneric;
         break;
     default:
@@ -2918,6 +3014,12 @@ void AOTCompiledContext::initGetObjectLookupAsVariant(uint index, QObject *objec
 
 bool AOTCompiledContext::getValueLookup(uint index, void *value, void *target) const
 {
+    return getValueLookup(index, value, target, QMetaType());
+}
+
+bool AOTCompiledContext::getValueLookup(
+        uint index, void *value, void *target, QMetaType targetType) const
+{
     Q_ASSERT(value);
 
     QV4::Lookup *lookup = compilationUnit->runtimeLookups + index;
@@ -2928,11 +3030,14 @@ bool AOTCompiledContext::getValueLookup(uint index, void *value, void *target) c
             = reinterpret_cast<const QMetaObject *>(lookup->qgadgetLookup.metaObject - 1);
     Q_ASSERT(metaObject);
 
-    void *args[] = { target, nullptr };
-    metaObject->d.static_metacall(
-                reinterpret_cast<QObject*>(value), QMetaObject::ReadProperty,
-                lookup->qgadgetLookup.coreIndex, args);
-    return true;
+    return readEnumAs<bool>(
+            QMetaType(lookup->qgadgetLookup.metaType), target, targetType, [&](void *t) {
+        void *args[] = { t, nullptr };
+        metaObject->d.static_metacall(
+                    reinterpret_cast<QObject*>(value), QMetaObject::ReadProperty,
+                    lookup->qgadgetLookup.coreIndex, args);
+        return true;
+    });
 }
 
 bool AOTCompiledContext::writeBackValueLookup(uint index, void *value, void *source) const
@@ -3000,6 +3105,17 @@ bool AOTCompiledContext::getEnumLookup(uint index, void *target) const
     }
 
     return false;
+}
+
+bool AOTCompiledContext::getEnumLookup(uint index, void *target, QMetaType targetType) const
+{
+    QV4::Lookup *lookup = compilationUnit->runtimeLookups + index;
+    if (lookup->call != QV4::Lookup::Call::GetterEnumValue)
+        return false;
+
+    return readEnumAs<bool>(
+            QMetaType(lookup->qmlEnumValueLookup.metaType), target, targetType,
+            [&](void *t) { return getEnumLookup(index, t); });
 }
 
 void AOTCompiledContext::initGetEnumLookup(

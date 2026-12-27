@@ -19,6 +19,7 @@ set(cpp_sources
     dummyobjekt.h
     dynamicmeta.h
     enumproblems.h
+    enumsize.h
     enumProperty.h
     enumShadowing.h
     getOptionalLookup.h
@@ -198,6 +199,7 @@ set(qml_files
     enumInvalid.qml
     enumLookup.qml
     enumMarkedAsFlag.qml
+    enumSize.qml
     enumProblems.qml
     overriddenAttachedSlot.qml
     enumScope.qml
