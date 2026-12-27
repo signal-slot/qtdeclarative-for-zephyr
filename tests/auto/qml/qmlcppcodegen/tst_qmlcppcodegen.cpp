@@ -150,6 +150,7 @@ private slots:
     void enumProblems();
     void enumScope();
     void enumShadowing();
+    void enumSize();
     void enums();
     void enforceSignature();
     void enumsInOtherObject();
@@ -2487,6 +2488,43 @@ void tst_QmlCppCodegen::enumShadowing()
         QVERIFY(ok);
         QCOMPARE(value, 2);
     }
+}
+
+void tst_QmlCppCodegen::enumSize()
+{
+    QQmlEngine engine;
+
+    QQmlComponent c(&engine, QUrl(u"qrc:/qt/qml/TestTypes/enumSize.qml"_s));
+    QVERIFY2(c.isReady(), qPrintable(c.errorString()));
+
+    std::unique_ptr<QObject> o(c.create());
+    QVERIFY(o);
+
+    const auto callInt = [&](const char *method) {
+        int result = 0;
+        QMetaObject::invokeMethod(o.get(), method, Q_RETURN_ARG(int, result));
+        return result;
+    };
+    const auto callBool = [&](const char *method) {
+        bool result = false;
+        QMetaObject::invokeMethod(o.get(), method, Q_RETURN_ARG(bool, result));
+        return result;
+    };
+
+    QCOMPARE(callInt("scopeSmall"), -1);
+    QCOMPARE(callInt("scopeBig"), -2);
+    QCOMPARE(callInt("objectSmall"), -1);
+    QCOMPARE(callInt("objectBig"), -2);
+    QCOMPARE(callInt("valueSmall"), -1);
+    QCOMPARE(callInt("valueBig"), -2);
+    QCOMPARE(callInt("enumSmall"), -1);
+    QCOMPARE(callInt("enumBig"), -2);
+    QVERIFY(callBool("compareSmall"));
+    QVERIFY(callBool("compareBig"));
+
+    double plusHalf = 0;
+    QMetaObject::invokeMethod(o.get(), "smallPlusHalf", Q_RETURN_ARG(double, plusHalf));
+    QCOMPARE(plusHalf, -0.5);
 }
 
 void tst_QmlCppCodegen::enums()

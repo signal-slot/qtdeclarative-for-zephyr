@@ -801,7 +801,8 @@ void QQmlJSCodeGenerator::generate_LoadQmlContextPropertyLookup(int index)
 
         const QString lookup = u"aotContext->loadScopeObjectPropertyLookup("_s
                 + indexString + u", "_s
-                + contentPointer(m_state.accumulatorOut(), m_state.accumulatorVariableOut) + u')';
+                + contentPointer(m_state.accumulatorOut(), m_state.accumulatorVariableOut)
+                + enumTargetType(m_state.accumulatorOut()) + u')';
         const QString initialization = u"aotContext->initLoadScopeObjectPropertyLookup("_s
                 + indexString + u')';
         const QString preparation = getLookupPreparation(
@@ -1038,7 +1039,8 @@ void QQmlJSCodeGenerator::generateEnumLookup(int index)
         REJECT(u"qmltypes misses name entry for enum"_s);
     }
     const QString lookup = u"aotContext->getEnumLookup("_s + QString::number(index)
-            + u", &"_s + m_state.accumulatorVariableOut + u')';
+            + u", &"_s + m_state.accumulatorVariableOut
+            + u", "_s + metaTypeFromType(m_state.accumulatorOut().storedType()) + u')';
     const QString initialization = u"aotContext->initGetEnumLookup("_s
             + QString::number(index) + u", "_s + metaObject(scopeType)
             + u", \""_s + enumName + u"\", \""_s + enumMember
@@ -1661,7 +1663,8 @@ void QQmlJSCodeGenerator::generate_GetLookupHelper(int index)
                         m_jsUnitGenerator->lookupName(index)));
         const QString lookup = u"aotContext->getObjectLookup("_s + indexString
                 + u", "_s + inputPointer + u", "_s
-                + contentPointer(m_state.accumulatorOut(), m_state.accumulatorVariableOut) + u')';
+                + contentPointer(m_state.accumulatorOut(), m_state.accumulatorVariableOut)
+                + enumTargetType(m_state.accumulatorOut()) + u')';
         const QString initialization = (m_state.isShadowable()
                                                 ? u"aotContext->initGetObjectLookupAsVariant("_s
                                                 : u"aotContext->initGetObjectLookup("_s)
@@ -1727,7 +1730,7 @@ void QQmlJSCodeGenerator::generate_GetLookupHelper(int index)
         const QString lookup = u"aotContext->getValueLookup("_s + indexString
                 + u", "_s + inputContentPointer
                 + u", "_s + contentPointer(m_state.accumulatorOut(), m_state.accumulatorVariableOut)
-                + u')';
+                + enumTargetType(m_state.accumulatorOut()) + u')';
         const QString initialization = u"aotContext->initGetValueLookup("_s
                 + indexString + u", "_s
                 + metaObject(scope.containedType()) + u')';
@@ -3249,6 +3252,35 @@ QString QQmlJSCodeGenerator::contentPointer(QQmlJSRegisterContent content, const
 
     REJECT<QString>(
             u"content pointer of unsupported wrapper type "_s + content.descriptiveName());
+}
+
+/*!
+    \internal
+    Returns ", <metatype of the storage>" if \a content is a C++ enum stored in a number, or an
+    empty string otherwise. The enum lookups take it as their last argument, so that the run time
+    can convert the enum when its real size differs from the storage. The storage is the enum's
+    type from the .qmltypes file, or int if the file has none. The C++ compiler may have chosen
+    a different size, for example 8 bytes for values beyond 32 bits, or 1 byte with
+    -fshort-enums.
+ */
+QString QQmlJSCodeGenerator::enumTargetType(QQmlJSRegisterContent content) const
+{
+    const QQmlJSScope::ConstPtr stored = content.storedType();
+    if (!m_typeResolver->isNumeric(stored))
+        return QString();
+
+    // The content may already be tracked as a number, for example if the value is returned as
+    // int. The lookup still reads the enum, so check what was originally read.
+    const auto isEnum = [](const QQmlJSScope::ConstPtr &type) {
+        const QQmlJSScope::ConstPtr nonComposite = QQmlJSScope::nonCompositeBaseType(type);
+        return nonComposite && nonComposite->scopeType() == QQmlSA::ScopeType::EnumScope;
+    };
+    if (!isEnum(content.containedType())
+            && !isEnum(m_typeResolver->original(content).containedType())) {
+        return QString();
+    }
+
+    return u", "_s + metaTypeFromType(stored);
 }
 
 QString QQmlJSCodeGenerator::contentType(QQmlJSRegisterContent content, const QString &var)
