@@ -742,6 +742,11 @@ namespace QQmlPrivate
         // previously thrown with line numbers. They might also throw their own exceptions. If an
         // exception is present after the initialization there is no way to carry out the lookup and
         // the exception should be propagated. If not, the original lookup can be tried again.
+        //
+        // The overloads with a targetType are for properties and enum values that the compiler
+        // stores in a number of type targetType. The compiler does not always know the size of a
+        // C++ enum: if the .qmltypes file has no type for it, it assumes int. These overloads
+        // convert the value when the enum's real size differs from targetType.
 
         bool callQmlContextPropertyLookup(uint index, void **args, int argc) const;
         void initCallQmlContextPropertyLookup(uint index, int relativeMethodIndex) const;
@@ -776,6 +781,7 @@ namespace QQmlPrivate
         void initLoadGlobalLookup(uint index, QMetaType type) const;
 
         bool loadScopeObjectPropertyLookup(uint index, void *target) const;
+        bool loadScopeObjectPropertyLookup(uint index, void *target, QMetaType targetType) const;
         bool writeBackScopeObjectPropertyLookup(uint index, void *source) const;
         void initLoadScopeObjectPropertyLookup(uint index) const;
 #if QT_QML_REMOVED_SINCE(6, 9)
@@ -792,6 +798,8 @@ namespace QQmlPrivate
         void initLoadTypeLookup(uint index, uint importNamespace) const;
 
         bool getObjectLookup(uint index, QObject *object, void *target) const;
+        bool getObjectLookup(
+                uint index, QObject *object, void *target, QMetaType targetType) const;
         bool writeBackObjectLookup(uint index, QObject *object, void *source) const;
         void initGetObjectLookup(uint index, QObject *object) const;
         void initGetObjectLookupAsVariant(uint index, QObject *object) const;
@@ -800,6 +808,7 @@ namespace QQmlPrivate
 #endif
 
         bool getValueLookup(uint index, void *value, void *target) const;
+        bool getValueLookup(uint index, void *value, void *target, QMetaType targetType) const;
         bool writeBackValueLookup(uint index, void *value, void *source) const;
         void initGetValueLookup(uint index, const QMetaObject *metaObject) const;
 #if QT_QML_REMOVED_SINCE(6, 9)
@@ -807,6 +816,7 @@ namespace QQmlPrivate
 #endif
 
         bool getEnumLookup(uint index, void *target) const;
+        bool getEnumLookup(uint index, void *target, QMetaType targetType) const;
 #if QT_QML_REMOVED_SINCE(6, 6)
         bool getEnumLookup(uint index, int *target) const;
 #endif

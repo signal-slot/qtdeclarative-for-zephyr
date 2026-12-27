@@ -279,6 +279,7 @@ protected:
     QString compositeListMetaType(const QString &elementName) const;
 
     QString contentPointer(QQmlJSRegisterContent content, const QString &var);
+    QString enumTargetType(QQmlJSRegisterContent content) const;
     QString contentType(QQmlJSRegisterContent content, const QString &var);
 
     void generateSetInstructionPointer();
