@@ -77,7 +77,10 @@ enum {
 
 struct MemorySegment {
     enum {
-#ifdef Q_OS_RTEMS
+#if defined(Q_OS_RTEMS) || defined(Q_OS_ZEPHYR)
+        // No virtual memory: OSAllocator::reserveUncommitted() takes the
+        // whole segment from the heap at once (OSAllocatorPosix.cpp), so a
+        // 4 MiB segment costs 4 MiB of RAM even for a small QML scene.
         NumChunks = sizeof(quint64),
 #else
         NumChunks = 8*sizeof(quint64),
